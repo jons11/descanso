@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#ff3b1d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Cronómetro de descanso</title>
+<meta name="claude:search" content="A one-tap rest timer for the gym. Pick a rest length such as 1:30 from a slim row of chips, then tap the big panel after each set to start the countdown; it beeps and vibrates when rest is over and counts sets. Bold red interval timer, like a boxing round clock, built to fit in half of a phone screen next to a workout log.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Barlow:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#141110);--ink:light-dark(#141110,#fbf7f5);--mute:light-dark(#6b625e,#b3a7a2);--red:#ff3b1d;--soft:light-dark(#f4ebe8,#2a2220)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.3 Barlow,system-ui,sans-serif;overflow:hidden;display:flex;flex-direction:column;gap:6px;padding:6px}
+html{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+button{font:inherit;color:inherit;cursor:pointer;border:0;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.bar{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;flex:none}
+.bar::-webkit-scrollbar{display:none}
+.bar button{flex:none;height:40px;padding:0 11px;border-radius:10px;background:var(--soft);font:800 19px/1 'Barlow Condensed',sans-serif;font-variant-numeric:tabular-nums}
+.bar button[aria-pressed=true]{background:var(--red);color:#fff}
+.bar .sep{flex:none;width:1px;background:var(--soft);margin:6px 2px}
+.bar #sets{font:700 15px/1 Barlow}
+.bar #stop{background:#c8102e;color:#fff;padding:0 14px;letter-spacing:.02em}
+</style>
+<div class="bar" id="bar">
+  <span id="presets" style="display:contents"></span>
+  <button id="minus" aria-label="Quitar 15 segundos">−15</button>
+  <button id="plus" aria-label="Añadir 15 segundos">+15</button>
+  <span class="sep"></span>
+  <button id="sets" aria-label="Series hechas, toca para poner a cero">Serie 0</button>
+  <button id="snd" aria-label="Sonido">Sonido sí</button>
+  <button id="stop" aria-label="Parar todo">■ STOP</button>
+</div>
+
+<style>
+#pad{touch-action:none;flex:1;position:relative;overflow:hidden;border-radius:18px;background:var(--red);color:#fff;container-type:size;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px 10px}
+#fill{position:absolute;inset:0 auto 0 0;width:0;background:var(--red);transition:width .2s linear}
+#time,#state{position:relative}
+#time{font:800 min(62cqh,38cqw)/.9 'Barlow Condensed',sans-serif;font-variant-numeric:tabular-nums}
+#state{font:700 clamp(13px,10cqh,22px)/1.15 Barlow;text-align:center;opacity:.92}
+#pad.rest{background:var(--soft);color:var(--ink)}
+#pad.rest #fill{opacity:.9}
+#pad.go #time{font-size:min(56cqh,25cqw)}
+#pad.go{background:#fff;color:var(--red);animation:flash 1s steps(1) infinite}
+@keyframes flash{50%{background:var(--red);color:#fff}}
+#pad.rest #time{color:var(--ink)}
+:root:not([data-theme=light]) #pad.rest #time{text-shadow:0 1px 6px rgba(0,0,0,.25)}
+</style>
+<button id="pad" aria-label="Empezar descanso">
+  <span id="fill"></span>
+  <span id="time">1:30</span>
+  <span id="state">Toca al acabar la serie</span>
+</button>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const PRESETS=[45,60,90,120,150,180];
+const store={get(k,d){try{const v=localStorage.getItem('rt_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('rt_'+k,JSON.stringify(v))}catch(e){}}};
+
+let dur=store.get('dur',90), sets=store.get('sets',0), sound=store.get('sound',true);
+let state='idle', startAt=0, endAt=0, ctx=null, nodes=[], wake=null;
+
+const fmt=s=>{s=Math.max(0,Math.ceil(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+
+function renderPresets(){
+  $('presets').innerHTML=PRESETS.map(p=>`<button data-s="${p}" aria-pressed="${p===dur}">${fmt(p)}</button>`).join('')+
+    (PRESETS.includes(dur)?'':`<button aria-pressed="true">${fmt(dur)}</button>`);
+}
+function audio(){
+  if(!ctx){try{ctx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}
+  if(ctx&&ctx.state==='suspended')ctx.resume().catch(()=>{});
+}
+function beep(t,f,len,vol){
+  const o=ctx.createOscillator(),g=ctx.createGain();
+  o.type='square';o.frequency.value=f;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.01);g.gain.setValueAtTime(vol,t+len-.03);g.gain.linearRampToValueAtTime(0,t+len);
+  o.connect(g).connect(ctx.destination);o.start(t);o.stop(t+len+.02);nodes.push(o);
+}
+function cancelBeeps(){nodes.forEach(o=>{try{o.stop()}catch(e){}});nodes=[]}
+function schedule(){
+  cancelBeeps();
+  if(!sound||!ctx)return;
+  const rem=(endAt-Date.now())/1000, t0=ctx.currentTime+rem;
+  if(rem>10)beep(t0-10,660,.3,.2);
+  [3,2,1].forEach(s=>{if(rem>s)beep(t0-s,880,.12,.18)});}
+async function keepAwake(){try{if('wakeLock' in navigator&&!wake){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>wake=null)}}catch(e){}}
+
+function startRest(){
+  audio();keepAwake();
+  sets++;store.set('sets',sets);
+  startAt=Date.now();endAt=startAt+dur*1000;
+  state='rest';schedule();draw();
+}
+function finish(silent){
+  state='go';endAt=Math.min(endAt,Date.now());
+  if(silent)cancelBeeps();
+  else{try{navigator.vibrate&&navigator.vibrate([400,150,400,150,600])}catch(e){}}
+  draw();
+}
+function setDur(s){
+  dur=Math.min(600,Math.max(15,s));store.set('dur',dur);renderPresets();
+  if(state==='rest'){endAt=startAt+dur*1000;if(endAt<=Date.now())finish(true);else schedule()}
+  draw();
+}
+function draw(){
+  const now=Date.now(), pad=$('pad');
+  pad.className=state==='idle'?'':state;
+  $('sets').textContent='Serie '+sets;
+  $('snd').textContent=sound?'Sonido sí':'Sonido no';
+  if(state==='rest'){
+    const rem=(endAt-now)/1000;
+    $('time').textContent=fmt(rem);
+    $('state').textContent='Descansando · toca para saltar';
+    $('fill').style.width=(100*Math.max(0,rem)/dur)+'%';
+    pad.setAttribute('aria-label','Descansando, quedan '+fmt(rem)+'. Toca para saltar');
+  }else if(state==='go'){
+    $('time').textContent='START';
+    $('state').textContent='Serie '+(sets+1)+' · hace '+fmt((now-endAt)/1000)+' · toca al acabar';
+    $('fill').style.width='0';
+    pad.setAttribute('aria-label','Descanso terminado. Toca al acabar la serie');
+  }else{
+    $('time').textContent=fmt(dur);
+    $('state').textContent='Toca al acabar la serie';
+    $('fill').style.width='0';
+    pad.setAttribute('aria-label','Empezar descanso');
+  }
+}
+function tick(){
+  if(state==='rest'&&Date.now()>=endAt)finish(false);
+  if(state!=='idle')draw();
+}
+
+let last=0;
+function padTap(){const n=Date.now();if(n-last<400)return;last=n;state==='rest'?finish(true):startRest()}
+$('pad').addEventListener('pointerup',e=>{if(e.button>0)return;e.preventDefault();padTap()});
+$('pad').addEventListener('click',e=>{if(e.detail===0)padTap()});
+$('pad').addEventListener('contextmenu',e=>e.preventDefault());
+$('presets').addEventListener('click',e=>{const b=e.target.closest('button[data-s]');if(b)setDur(+b.dataset.s)});
+$('minus').addEventListener('click',()=>setDur(dur-15));
+$('plus').addEventListener('click',()=>setDur(dur+15));
+$('snd').addEventListener('click',()=>{sound=!sound;store.set('sound',sound);audio();if(state==='rest')schedule();else cancelBeeps();draw()});
+$('stop').addEventListener('click',()=>{cancelBeeps();try{navigator.vibrate&&navigator.vibrate(0)}catch(e){}state='idle';if(wake){wake.release().catch(()=>{});wake=null}draw()});
+$('sets').addEventListener('click',()=>{sets=0;store.set('sets',0);if(state==='go')state='idle';draw()});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(state!=='idle')keepAwake();audio()}});
+
+renderPresets();draw();setInterval(tick,200);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>
