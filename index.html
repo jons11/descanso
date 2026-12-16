@@ -34,13 +34,13 @@ button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
 .bar #stop{background:#c8102e;color:#fff;padding:0 14px;letter-spacing:.02em}
 </style>
 <div class="bar" id="bar">
-  <span id="presets" style="display:contents"></span>
+  <button id="stop" aria-label="Parar todo">■ STOP</button>
+  <button id="snd" aria-label="Sonido">Sonido sí</button>
+  <button id="sets" aria-label="Series hechas, toca para poner a cero">Serie 0</button>
+  <span class="sep"></span>
   <button id="minus" aria-label="Quitar 15 segundos">−15</button>
   <button id="plus" aria-label="Añadir 15 segundos">+15</button>
-  <span class="sep"></span>
-  <button id="sets" aria-label="Series hechas, toca para poner a cero">Serie 0</button>
-  <button id="snd" aria-label="Sonido">Sonido sí</button>
-  <button id="stop" aria-label="Parar todo">■ STOP</button>
+  <span id="presets" style="display:contents"></span>
 </div>
 
 <style>
